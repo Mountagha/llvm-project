@@ -75,4 +75,4 @@ module {
 	}
 }
 
-// RESULT-SHAPE: error: 'toy.reduce_sum' op has incorrect result type: expected tensor<2xf64> but got tensor<3xf64>
+// RESULT-SHAPE: error: 'toy.reduce_sum' op has incorrect result type: expected 'tensor<2xf64>' but got 'tensor<3xf64>'
