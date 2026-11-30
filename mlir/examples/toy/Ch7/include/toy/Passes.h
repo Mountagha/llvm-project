@@ -47,6 +47,9 @@ std::unique_ptr<mlir::Pass> createLoopPeelingPass();
 /// Create a pass for vectorizing linalg ops.
 std::unique_ptr<mlir::Pass> createVectorizePass();
 
+/// Create a pass for unrolling vectorized ops.
+std::unique_ptr<mlir::Pass> createVectorizeOptimizationPass();
+
 } // namespace toy
 } // namespace mlir
 

@@ -22,6 +22,7 @@
 #include "mlir/Dialect/Linalg/Transforms/TilingInterfaceImpl.h"
 #include "mlir/Interfaces/TilingInterface.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Pass/Pass.h"
 #include "toy/Dialect.h"
 #include "toy/Passes.h"
@@ -102,4 +103,88 @@ void VectorizePass::runOnOperation() {
 
 std::unique_ptr<mlir::Pass> mlir::toy::createVectorizePass() {
     return std::make_unique<VectorizePass>();
+}
+
+namespace {
+
+    struct VectorizeOptimizationPass
+        : public PassWrapper<VectorizeOptimizationPass, OperationPass<func::FuncOp>> {
+        MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(VectorizeOptimizationPass)
+        StringRef getArgument() const override { return "vector-opt"; }
+        StringRef getDescription() const override {
+            return "Apply optimizations to already vectorize ops";
+        }
+
+        void getDependentDialects(DialectRegistry &registry) const override {
+            registry.insert<
+                vector::VectorDialect,
+                arith::ArithDialect,
+                tensor::TensorDialect,
+                linalg::LinalgDialect>();
+        }
+        void runOnOperation() final;
+    };
+}
+// extract the native shape computation method
+static std::optional<mlir::SmallVector<int64_t>> getNativeShape(Operation *op) {
+    VectorType vecType;
+    if (auto writeOp = dyn_cast<vector::TransferWriteOp>(op)) {
+        vecType = writeOp.getVectorType();
+    } else if (auto readOp = dyn_cast<vector::TransferReadOp>(op)) {
+        vecType = readOp.getVectorType();
+    } else if (op->hasTrait<OpTrait::Elementwise>() && 
+                op->getNumResults() == 1) {
+        vecType = dyn_cast<VectorType>(
+            op->getResult(0).getType()
+        );
+    }
+
+    if (!vecType || vecType.getRank() == 0) 
+        return std::nullopt;
+    
+    if (vecType.isScalable())
+        return std::nullopt;
+    
+    // Currently only targeting f64 computations.
+    if (!vecType.getElementType().isF64())
+        return std::nullopt;
+    
+    constexpr int64_t nativeLanes = 4; // 256 bits for AVX2
+
+    SmallVector<int64_t> nativeShape(
+        vecType.getRank(), 1);
+    
+    int64_t innerDim = vecType.getShape().back();
+
+    // Select a supported width that divides the innermost dimension.
+    int64_t lanes = nativeLanes;
+
+    while(innerDim % lanes != 0)
+        lanes /= 2;
+    nativeShape.back() = lanes;
+
+    return nativeShape;
+}
+
+
+void VectorizeOptimizationPass::runOnOperation() {
+    func::FuncOp funcOp = getOperation();
+    MLIRContext *ctx = &getContext();
+    mlir::RewritePatternSet patterns(ctx);
+
+    vector::UnrollVectorOptions vectorOptions;
+    vectorOptions.setNativeShapeFn(getNativeShape);
+
+    mlir::vector::populateVectorUnrollPatterns(patterns, vectorOptions);
+
+    // Apply greedily across the target region/op.
+    if (failed(mlir::applyPatternsGreedily(funcOp, std::move(patterns)))) {
+        funcOp->emitError("vector unrolling pattern application failed");
+        signalPassFailure();
+        return;
+    }
+}
+
+std::unique_ptr<mlir::Pass> mlir::toy::createVectorizeOptimizationPass() {
+    return std::make_unique<VectorizeOptimizationPass>();
 }
