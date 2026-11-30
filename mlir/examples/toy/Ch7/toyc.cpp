@@ -51,8 +51,38 @@
 #include <system_error>
 #include <utility>
 
+/// For bufferization. Later extract.
+#include "mlir/Dialect/Bufferization/Transforms/Passes.h"
+#include "mlir/Dialect/Bufferization/Transforms/OneShotAnalysis.h"
+
 using namespace toy;
 namespace cl = llvm::cl;
+
+static void addCleanupPasses(
+  mlir::OpPassManager &pm
+) {
+  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(mlir::createCSEPass());
+}
+
+static void buildBufferizationPipeline(
+  mlir::OpPassManager& pm
+) {
+  mlir::bufferization::OneShotBufferizePassOptions opts;
+
+  opts.bufferizeFunctionBoundaries = true; // we want to convert tensors from signatures functions.
+  opts.allowUnknownOps = false; // To avoid silent failing.
+
+  pm.addPass(
+    mlir::bufferization::createEmptyTensorToAllocTensorPass()
+  );
+
+  pm.addPass(
+    mlir::bufferization::createOneShotBufferizePass(opts)
+  );
+
+  addCleanupPasses(pm);
+}
 
 static cl::opt<std::string> inputFilename(cl::Positional,
                                           cl::desc("<input toy file>"),
@@ -262,6 +292,13 @@ int loadAndProcessMLIR(mlir::MLIRContext &context,
 
     // now vectorize.
     funcPM.addPass(mlir::toy::createVectorizePass());
+
+    // do some cleanings again.
+    funcPM.addPass(mlir::createCanonicalizerPass());
+    funcPM.addPass(mlir::createCSEPass());
+
+    // Unroll here for now. Later add the flag.
+    funcPM.addPass(mlir::toy::createVectorizeOptimizationPass());
 
     // do some cleanings again.
     funcPM.addPass(mlir::createCanonicalizerPass());
