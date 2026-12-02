@@ -142,6 +142,8 @@ static void buildBufferizationPipeline(
 
   opts.bufferizeFunctionBoundaries = true; // we want to convert tensors from signatures functions.
   opts.allowUnknownOps = false; // To avoid silent failing.
+  opts.functionBoundaryTypeConversion =
+    mlir::bufferization::LayoutMapOption::IdentityLayoutMap; // enforcing a static layout (contiguous buffer memory)
 
   pm.addPass(
     mlir::bufferization::createEmptyTensorToAllocTensorPass()

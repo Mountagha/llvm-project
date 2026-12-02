@@ -1,4 +1,4 @@
-//====- loopPeelingPass.cpp - Loop Peeling suited linalg ops. --===//
+//====- LowerToVector.cpp - Lower vec ops to more hw friendly vec ops.. --===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This file implements a Lowering of vectorTransfers to vector.store/read
+// This file implements a Lowering of vectorTransfers to vector.store/load.
 //
 //===---------------------------------------------------------------
 
@@ -16,6 +16,8 @@
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Linalg/Transforms/Transforms.h"
 #include "mlir/Dialect/MemRef/Transforms/Passes.h"
 #include "mlir/Dialect/MemRef/Transforms/Transforms.h"
@@ -44,7 +46,7 @@ namespace {
         MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LowerVectorTransfersPass)
         StringRef getArgument() const override { return "toy-lower-vector"; }
         StringRef getDescription() const override {
-            return "Lower vectors transfer/read/write to more hw friendly ops vector.store/read among others.";
+            return "Lower vectors transfer/read/write to more hw friendly ops vector.store/load among others.";
         }
 
         void getDependentDialects(DialectRegistry &registry) const override {
@@ -53,6 +55,8 @@ namespace {
                 arith::ArithDialect,
                 tensor::TensorDialect,
                 linalg::LinalgDialect,
+                memref::MemRefDialect,
+                affine::AffineDialect,
                 scf::SCFDialect>();
         }
         void runOnOperation() final;
@@ -61,26 +65,22 @@ namespace {
 
 void LowerVectorTransfersPass::runOnOperation() {
     MLIRContext *ctx = &getContext();
-    IRRewriter rewriter(ctx);
-    func::FuncOp funcOp = getOperation();
     RewritePatternSet patterns(ctx);
+    func::FuncOp funcOp = getOperation();
 
-    // 1. Fold memref.subview into vector.transfer_read/write indices
+    // 1. Fold memref.subview into memory access indices.
     memref::populateFoldMemRefAliasOpPatterns(patterns);
 
-    // 2. Drop leading unit dims: vector<1x4xf64> -> vector<4xf64>
-    vector::populateVectorTransferDropUnitDimsPatterns(patterns);
-    vector::populateDropUnitDimWithShapeCastPatterns(patterns);
+    // 2. Drop leading unit dims from vectors: vector<1x4xf64> -> vector<4xf64>
+    vector::populateCastAwayVectorLeadingOneDimPatterns(patterns);
 
-    // 3. Lower 1D contiguous transfers to vector.load / vector.store
-    // Note: Will lower %subview_1 writes (stride 1). Will skip %arg0 reads
-    // unless %arg0 has unit inner stride (`strided<[?, 1]>`).
-
-    vector::populateVectorTransferLoweringPatterns(patterns, /*maxTransferRank=*/1);
+    // 3. Lower eligible rank-one vector transfers to vector.load/vector.store.
+    vector::populateVectorTransferLoweringPatterns(
+        patterns, /*maxTransferRank=*/1);
 
     if (failed(applyPatternsGreedily(funcOp, std::move(patterns)))) {
         funcOp->emitError(
-            "vector hw friendly lowering failed."
+            "vector transfer lowering failed."
         );
         signalPassFailure();
         return;
