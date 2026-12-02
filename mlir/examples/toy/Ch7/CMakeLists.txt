@@ -29,6 +29,7 @@ add_toy_chapter(toyc-ch7
   mlir/linalgTilingPass.cpp
   mlir/loopPeelingPass.cpp
   mlir/vectorizePass.cpp
+  mlir/LowerToVector.cpp
   mlir/LowerToLLVM.cpp
   mlir/ShapeInferencePass.cpp
   mlir/ToyCombine.cpp
@@ -50,18 +51,25 @@ target_link_libraries(toyc-ch7
     ${conversion_libs}
     ${extension_libs}
     MLIRAnalysis
+    MLIRArithDialect
+    MLIRBufferizationDialect
+    MLIRBufferizationTransforms
     MLIRBuiltinToLLVMIRTranslation
     MLIRCallInterfaces
     MLIRCastInterfaces
     MLIRExecutionEngine
     MLIRFunctionInterfaces
     MLIRIR
+    MLIRLinalgDialect
     MLIRLLVMCommonConversion
     MLIRLLVMToLLVMIRTranslation
     MLIRMemRefDialect
     MLIRParser
     MLIRPass
+    MLIRSCFDialect
     MLIRSideEffectInterfaces
     MLIRTargetLLVMIRExport
+    MLIRTensorDialect
     MLIRTransforms
+    MLIRVectorDialect
     )

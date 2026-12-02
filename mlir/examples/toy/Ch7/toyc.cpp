@@ -55,8 +55,77 @@
 #include "mlir/Dialect/Bufferization/Transforms/Passes.h"
 #include "mlir/Dialect/Bufferization/Transforms/OneShotAnalysis.h"
 
+#include "mlir/Dialect/Arith/Transforms/BufferizableOpInterfaceImpl.h"
+#include "mlir/Dialect/Bufferization/Transforms/FuncBufferizableOpInterfaceImpl.h"
+#include "mlir/Dialect/Linalg/Transforms/BufferizableOpInterfaceImpl.h"
+#include "mlir/Dialect/SCF/Transforms/BufferizableOpInterfaceImpl.h"
+#include "mlir/Dialect/Tensor/Transforms/BufferizableOpInterfaceImpl.h"
+#include "mlir/Dialect/Vector/Transforms/BufferizableOpInterfaceImpl.h"
+// #include "mlir/Dialect/Vector/Transforms/SubsetOpInterfaceImpl.h"
+
 using namespace toy;
 namespace cl = llvm::cl;
+
+namespace {
+
+enum class LinalgStage {
+  Lowered,
+  Tiled,
+  Peeled,
+  Vectorized,
+  Bufferized,
+  VectorOptimized,
+  VectorOptimizedO1,
+};
+
+enum Action {
+  None,
+  DumpAST,
+  DumpMLIR,
+  DumpMLIRAffine,
+  DumpMLIRLinalg,
+  DumpLinalgTiled,
+  DumpLinalgPeeled,
+  DumpLinalgVectorized,
+  DumpVectorOptimized,
+  DumpVectorOptimizedO1,
+  DumpOneShotBufferized,
+  DumpMLIRLLVM,
+  DumpLLVMIR,
+  RunJIT
+};
+
+} // namespace
+
+static void registerBufferizationInterfaces(
+  // Dialect like (arith, tensor, linalg, vector) implements BufferizableOpInterface
+  // through external models. So we should register
+  mlir::DialectRegistry &registry) {
+
+  mlir::arith::
+      registerBufferizableOpInterfaceExternalModels(registry);
+
+  mlir::tensor::
+      registerBufferizableOpInterfaceExternalModels(registry);
+
+  mlir::linalg::
+      registerBufferizableOpInterfaceExternalModels(registry);
+
+  mlir::scf::
+      registerBufferizableOpInterfaceExternalModels(registry);
+  mlir::scf::
+      registerValueBoundsOpInterfaceExternalModels(registry);
+
+  mlir::vector::
+      registerBufferizableOpInterfaceExternalModels(registry);
+  
+  // used by the one-shot bufferization to decide whether to perform
+  // In-place Bufferization or out-of-place copy.
+  mlir::vector::registerSubsetOpInterfaceExternalModels(registry);
+
+  mlir::bufferization::func_ext::
+      registerBufferizableOpInterfaceExternalModels(registry);
+}
 
 static void addCleanupPasses(
   mlir::OpPassManager &pm
@@ -68,6 +137,7 @@ static void addCleanupPasses(
 static void buildBufferizationPipeline(
   mlir::OpPassManager& pm
 ) {
+  
   mlir::bufferization::OneShotBufferizePassOptions opts;
 
   opts.bufferizeFunctionBoundaries = true; // we want to convert tensors from signatures functions.
@@ -82,6 +152,129 @@ static void buildBufferizationPipeline(
   );
 
   addCleanupPasses(pm);
+
+  // Eliminate redundancies exposed by CSE,
+  // including memref self-copies.
+  pm.addPass(mlir::createCanonicalizerPass());
+}
+
+
+static void buildLinalgPipeline(
+  mlir::OpPassManager &pm,
+  LinalgStage stage,
+  llvm::ArrayRef<int64_t> tileSizes) {
+  
+  // Stage 1: Toy -> Linalg.
+  pm.addPass(
+    mlir::toy::createLowerToLinalgPass()
+  );
+
+  if (stage == LinalgStage::Lowered)
+    return;
+  
+  // Important: create the nested pipeline AFTER
+  // the module-level lowerign pass.
+  auto &funcPM = pm.nest<mlir::func::FuncOp>();
+
+  // Stage 2: Tiling.
+  funcPM.addPass(
+    mlir::toy::createLinalgTilingPass(tileSizes)
+  );
+
+  if (stage == LinalgStage::Tiled)
+    return;
+  
+  // Stage 3: loop peeling.
+  addCleanupPasses(funcPM);
+
+  funcPM.addPass(
+    mlir::toy::createLoopPeelingPass()
+  );
+
+  addCleanupPasses(funcPM);
+
+  if (stage == LinalgStage::Peeled)
+    return;
+  
+  // Stage 4: Vectorization.
+  funcPM.addPass(
+    mlir::toy::createVectorizationPass()
+  );
+
+  addCleanupPasses(funcPM);
+
+  if (stage == LinalgStage::Vectorized)
+    return;
+  
+  // Stage 5: Module Level Bufferization.
+  buildBufferizationPipeline(pm);
+
+  if (stage == LinalgStage::Bufferized)
+    return;
+  
+  // Stage 6: Post-bufferization vector optimization.
+  auto &postBufferPM = pm.nest<mlir::func::FuncOp>();
+
+  postBufferPM.addPass(
+    mlir::toy::createVectorOptimizationPass()
+  );
+
+  addCleanupPasses(postBufferPM);
+
+  if (stage == LinalgStage::VectorOptimized)
+    return;
+
+  postBufferPM.addPass(
+    mlir::toy::createLowerVectorTransfersPass()
+  );
+
+  addCleanupPasses(postBufferPM);
+
+  if (stage == LinalgStage::VectorOptimizedO1)
+    return;
+
+}
+
+static void buildToyOptimizationPipeline(
+  mlir::OpPassManager &pm
+) {
+  pm.addPass(mlir::createInlinerPass());
+
+  auto &toyPM = pm.nest<mlir::toy::FuncOp>();
+
+  toyPM.addPass(
+    mlir::createCanonicalizerPass()
+  );
+
+  toyPM.addPass(
+    mlir::toy::createShapeInferencePass()
+  );
+
+  addCleanupPasses(toyPM);
+}
+
+static void buildAffinePipeline(
+  mlir::OpPassManager &pm,
+  bool enableOpt
+) {
+
+  pm.addPass(
+    mlir::toy::createLowerToAffinePass()
+  );
+
+  auto &funcPM = pm.nest<mlir::func::FuncOp>();
+
+  addCleanupPasses(funcPM);
+
+  if (enableOpt) {
+    funcPM.addPass(
+      mlir::affine::createLoopFusionPass()
+    );
+
+    funcPM.addPass(
+      mlir::affine::createAffineScalarReplacementPass()
+    );
+  }
 }
 
 static cl::opt<std::string> inputFilename(cl::Positional,
@@ -98,22 +291,7 @@ static cl::opt<enum InputType> inputType(
     cl::values(clEnumValN(MLIR, "mlir",
                           "load the input file as an MLIR file")));
 
-namespace {
-enum Action {
-  None,
-  DumpAST,
-  DumpMLIR,
-  DumpMLIRAffine,
-  DumpMLIRLinalg,
-  DumpLinalgTiled,
-  DumpLinalgPeeled,
-  DumpLinalgVectorized,
-  DumpMLIRLLVM,
-  DumpLLVMIR,
-  RunJIT
-};
 
-} // namespace
 static cl::opt<enum Action> emitAction(
     "emit", cl::desc("Select the kind of output desired"),
     cl::values(clEnumValN(DumpAST, "ast", "output the AST dump")),
@@ -128,6 +306,12 @@ static cl::opt<enum Action> emitAction(
                           "output the MLIR dump after peeling of loops for linalg")),
     cl::values(clEnumValN(DumpLinalgVectorized,  "toy-linalg-vectorize",
                           "output the MLIR dump after vectorizing linalg ops")),
+    cl::values(clEnumValN(DumpVectorOptimized,  "toy-vector-opt",
+                          "output the MLIR dump after vector optimization.")),
+    cl::values(clEnumValN(DumpVectorOptimizedO1,  "toy-lower-vector",
+                          "output the MLIR dump after lowering vector to more hw friendly hw ops.")),
+    cl::values(clEnumValN(DumpOneShotBufferized,  "toy-oneshot-bufferize",
+                          "output the MLIR dump after one shot bufferization.")),
     cl::values(clEnumValN(DumpMLIRLLVM, "mlir-llvm",
                           "output the MLIR dump after llvm lowering")),
     cl::values(clEnumValN(DumpLLVMIR, "llvm", "output the LLVM IR dump")),
@@ -196,122 +380,78 @@ int loadAndProcessMLIR(mlir::MLIRContext &context,
   if (mlir::failed(mlir::applyPassManagerCLOptions(pm)))
     return 4;
 
-  mlir::OpPassManager &optPM = pm.nest<mlir::toy::FuncOp>();
-  mlir::OpPassManager &funcPM = pm.nest<mlir::func::FuncOp>();
-  // Check to see what granularity of MLIR we are compiling to.
-  // bool isLoweringToAffine = emitAction >= Action::DumpMLIRAffine;
-  // bool isLoweringToLLVM = emitAction >= Action::DumpMLIRLLVM;
-  // bool isLoweringToLinalg = emitAction >= Action::DumpMLIRLinalg;
-
-  bool isLoweringToAffine = emitAction == Action::DumpMLIRAffine;
-  bool isLoweringToLinalg = emitAction == Action::DumpMLIRLinalg;
-  bool isLoopPeeling = emitAction == Action::DumpLinalgPeeled;
-  bool isVectorizing = emitAction == Action::DumpLinalgVectorized;
-  bool isLoweringToLLVM = emitAction == Action::DumpMLIRLLVM ||
-                        emitAction == Action::DumpLLVMIR ||
-                        emitAction == Action::RunJIT;
-
-  if (enableOpt || isLoweringToAffine) {
-    // Inline all functions into main and then delete them.
-    pm.addPass(mlir::createInlinerPass());
-
-    // Now that there is only one function, we can infer the shapes of each of
-    // the operations.
-    optPM.addPass(mlir::createCanonicalizerPass());
-    optPM.addPass(mlir::toy::createShapeInferencePass());
-    optPM.addPass(mlir::createCanonicalizerPass());
-    optPM.addPass(mlir::createCSEPass());
+  
+  // Frontend preparation.
+  if (enableOpt || emitAction == Action::DumpMLIRAffine) {
+    buildToyOptimizationPipeline(pm);
   }
 
-  if (isLoweringToAffine) {
-    // Partially lower the toy dialect.
-    pm.addPass(mlir::toy::createLowerToAffinePass());
+  switch (emitAction)
+  {
+  case Action::DumpMLIRAffine:
+    buildAffinePipeline(pm, enableOpt);
+    break;
+  
+  case Action::DumpMLIRLinalg:
+    buildLinalgPipeline(
+      pm, LinalgStage::Lowered, tileSizes
+    );
+    break;
 
-    // Add a few cleanups post lowering.
-    optPM.addPass(mlir::createCanonicalizerPass());
-    optPM.addPass(mlir::createCSEPass());
+  case Action::DumpLinalgTiled:
+    buildLinalgPipeline(
+      pm, LinalgStage::Tiled, tileSizes
+    );
+    break;
+  
+  case Action::DumpLinalgPeeled:
+    buildLinalgPipeline(
+      pm, LinalgStage::Peeled, tileSizes
+    );
+    break;
+  
+  case Action::DumpLinalgVectorized:
+    buildLinalgPipeline(
+      pm, LinalgStage::Vectorized, tileSizes
+    );
+    break;
 
-    // Add optimizations if enabled.
-    if (enableOpt) {
-      optPM.addPass(mlir::affine::createLoopFusionPass());
-      optPM.addPass(mlir::affine::createAffineScalarReplacementPass());
-    }
-  }
+  case Action::DumpVectorOptimized:
+    buildLinalgPipeline(
+      pm, LinalgStage::VectorOptimized, tileSizes
+    );
+    break;
 
-  if (isLoweringToLinalg) {
-    // Partially lower to the linalg dialect.
-    pm.addPass(mlir::toy::createLowerToLinalgPass());
-  }
+  case Action::DumpOneShotBufferized:
+    buildLinalgPipeline(
+      pm, LinalgStage::Bufferized, tileSizes
+    );
+    break;
 
-  bool isLoweringToLinalgTiled = emitAction == Action::DumpLinalgTiled;
+  case Action::DumpVectorOptimizedO1:
+    buildLinalgPipeline(
+      pm, LinalgStage::VectorOptimizedO1, tileSizes
+    );
+    break;
+  
+  case Action::DumpMLIRLLVM:
+  case Action::DumpLLVMIR:
+  case Action::RunJIT:
+    // Preserve the existing LLVM route for now.
+    pm.addPass(
+      mlir::toy::createLowerToLLVMPass()
+    );
 
-  if (isLoweringToLinalgTiled) {
-    // Partially lower to the linalg dialect.
-    pm.addPass(mlir::toy::createLowerToLinalgPass());
+    pm.addPass(
+      mlir::LLVM::createDIScopeForLLVMFuncOpPass()
+    );
+    break;
+  
+  case Action::None:
+  case Action::DumpAST:
+  case Action::DumpMLIR:
+    break;
 
-    // Apply matmul tiling pass with user-provided tile sizes
-    funcPM.addPass(mlir::toy::createLinalgTilingPass(tileSizes));
-  }
-
-  if (isLoopPeeling) {
-    // Make sure we have already lowered to linalg & tiled
-    pm.addPass(mlir::toy::createLowerToLinalgPass());
-
-    // Apply tiling pass with user-provided tile sizes
-    funcPM.addPass(mlir::toy::createLinalgTilingPass(tileSizes));
-    
-    // do some cleaning passes before
-    funcPM.addPass(mlir::createCanonicalizerPass());
-    funcPM.addPass(mlir::createCSEPass());
-
-    // now loop Peel
-    funcPM.addPass(mlir::toy::createLoopPeelingPass());
-
-    // do some cleaning passes after
-    funcPM.addPass(mlir::createCanonicalizerPass());
-    funcPM.addPass(mlir::createCSEPass());
-  }
-
-  if (isVectorizing) {
-    // Make sure we have already lowered to linalg & tiled
-    pm.addPass(mlir::toy::createLowerToLinalgPass());
-
-    // Apply tiling pass with user-provided tile sizes
-    funcPM.addPass(mlir::toy::createLinalgTilingPass(tileSizes));
-    
-    // do some cleaning passes before Peeling
-    funcPM.addPass(mlir::createCanonicalizerPass());
-    funcPM.addPass(mlir::createCSEPass());
-
-    // now loop Peel
-    funcPM.addPass(mlir::toy::createLoopPeelingPass());
-
-    // do some cleaning passes after Peeling
-    funcPM.addPass(mlir::createCanonicalizerPass());
-    funcPM.addPass(mlir::createCSEPass());
-
-    // now vectorize.
-    funcPM.addPass(mlir::toy::createVectorizePass());
-
-    // do some cleanings again.
-    funcPM.addPass(mlir::createCanonicalizerPass());
-    funcPM.addPass(mlir::createCSEPass());
-
-    // Unroll here for now. Later add the flag.
-    funcPM.addPass(mlir::toy::createVectorizeOptimizationPass());
-
-    // do some cleanings again.
-    funcPM.addPass(mlir::createCanonicalizerPass());
-    funcPM.addPass(mlir::createCSEPass());
-  }
-
-  if (isLoweringToLLVM) {
-    // Finish lowering the toy IR to the LLVM dialect.
-    pm.addPass(mlir::toy::createLowerToLLVMPass());
-    // This is necessary to have line tables emitted and basic
-    // debugger working. In the future we will add proper debug information
-    // emission directly from our frontend.
-    pm.addPass(mlir::LLVM::createDIScopeForLLVMFuncOpPass());
   }
 
   if (mlir::failed(pm.run(*module)))
@@ -431,6 +571,9 @@ int main(int argc, char **argv) {
                   mlir::tensor::TensorDialect,
                   mlir::linalg::LinalgDialect,
                   mlir::func::FuncDialect>();
+  
+  // Register bufferization capabilities.
+  registerBufferizationInterfaces(registry);
   
   mlir::MLIRContext context(registry);
   // Load our Dialect in this MLIR Context.

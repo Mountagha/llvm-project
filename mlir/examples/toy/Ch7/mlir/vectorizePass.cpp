@@ -101,16 +101,16 @@ void VectorizePass::runOnOperation() {
 
 }
 
-std::unique_ptr<mlir::Pass> mlir::toy::createVectorizePass() {
+std::unique_ptr<mlir::Pass> mlir::toy::createVectorizationPass() {
     return std::make_unique<VectorizePass>();
 }
 
 namespace {
 
-    struct VectorizeOptimizationPass
-        : public PassWrapper<VectorizeOptimizationPass, OperationPass<func::FuncOp>> {
-        MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(VectorizeOptimizationPass)
-        StringRef getArgument() const override { return "vector-opt"; }
+    struct VectorOptimizationPass
+        : public PassWrapper<VectorOptimizationPass, OperationPass<func::FuncOp>> {
+        MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(VectorOptimizationPass)
+        StringRef getArgument() const override { return "toy-vector-opt"; }
         StringRef getDescription() const override {
             return "Apply optimizations to already vectorize ops";
         }
@@ -167,7 +167,7 @@ static std::optional<mlir::SmallVector<int64_t>> getNativeShape(Operation *op) {
 }
 
 
-void VectorizeOptimizationPass::runOnOperation() {
+void VectorOptimizationPass::runOnOperation() {
     func::FuncOp funcOp = getOperation();
     MLIRContext *ctx = &getContext();
     mlir::RewritePatternSet patterns(ctx);
@@ -185,6 +185,6 @@ void VectorizeOptimizationPass::runOnOperation() {
     }
 }
 
-std::unique_ptr<mlir::Pass> mlir::toy::createVectorizeOptimizationPass() {
-    return std::make_unique<VectorizeOptimizationPass>();
+std::unique_ptr<mlir::Pass> mlir::toy::createVectorOptimizationPass() {
+    return std::make_unique<VectorOptimizationPass>();
 }
