@@ -45,10 +45,13 @@ std::unique_ptr<mlir::Pass> createLinalgTilingPass(ArrayRef<int64_t> tilesSizes 
 std::unique_ptr<mlir::Pass> createLoopPeelingPass();
 
 /// Create a pass for vectorizing linalg ops.
-std::unique_ptr<mlir::Pass> createVectorizePass();
+std::unique_ptr<mlir::Pass> createVectorizationPass();
 
 /// Create a pass for unrolling vectorized ops.
-std::unique_ptr<mlir::Pass> createVectorizeOptimizationPass();
+std::unique_ptr<mlir::Pass> createVectorOptimizationPass();
+
+/// Create a pass to Lower vectors ops to more hardware friendly ops.
+std::unique_ptr<mlir::Pass> createLowerVectorTransfersPass();
 
 } // namespace toy
 } // namespace mlir

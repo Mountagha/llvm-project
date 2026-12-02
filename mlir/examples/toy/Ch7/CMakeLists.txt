@@ -29,6 +29,7 @@ add_toy_chapter(toyc-ch7
   mlir/linalgTilingPass.cpp
   mlir/loopPeelingPass.cpp
   mlir/vectorizePass.cpp
+  mlir/LowerToVector.cpp
   mlir/LowerToLLVM.cpp
   mlir/ShapeInferencePass.cpp
   mlir/ToyCombine.cpp
@@ -44,12 +45,16 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/include/)
 target_link_libraries(toyc-ch7
   PRIVATE
     MLIRAnalysis
+    MLIRArithDialect
+    MLIRBufferizationDialect
+    MLIRBufferizationTransforms
     MLIRBuiltinToLLVMIRTranslation
     MLIRCallInterfaces
     MLIRCastInterfaces
     MLIRExecutionEngine
     MLIRFunctionInterfaces
     MLIRIR
+    MLIRLinalgDialect
     MLIRLLVMCommonConversion
     MLIRLLVMToLLVMIRTranslation
     MLIRMemRefDialect
@@ -58,7 +63,10 @@ target_link_libraries(toyc-ch7
     MLIRRegisterAllDialects
     MLIRRegisterAllExtensions
     MLIRRegisterAllPasses
+    MLIRSCFDialect
     MLIRSideEffectInterfaces
     MLIRTargetLLVMIRExport
+    MLIRTensorDialect
     MLIRTransforms
+    MLIRVectorDialect
   )
