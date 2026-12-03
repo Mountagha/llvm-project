@@ -21,6 +21,7 @@
 #include "toy/Passes.h"
 
 #include "mlir/Dialect/Affine/Passes.h"
+#include "mlir/Dialect/MemRef/Transforms/Passes.h"
 #include "mlir/Dialect/LLVMIR/Transforms/Passes.h"
 #include "mlir/ExecutionEngine/ExecutionEngine.h"
 #include "mlir/ExecutionEngine/OptUtils.h"
@@ -35,6 +36,16 @@
 #include "mlir/Target/LLVMIR/Dialect/LLVMIR/LLVMToLLVMIRTranslation.h"
 #include "mlir/Target/LLVMIR/Export.h"
 #include "mlir/Transforms/Passes.h"
+
+#include "mlir/Conversion/AffineToStandard/AffineToStandard.h"
+#include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
+#include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
+#include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"
+#include "mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"
+#include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
+#include "mlir/Conversion/VectorToLLVM/ConvertVectorToLLVMPass.h"
+#include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
+
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h"
@@ -75,7 +86,8 @@ enum class LinalgStage {
   Vectorized,
   Bufferized,
   VectorOptimized,
-  VectorOptimizedO1,
+  VectorLowered,
+  LLVMLowered
 };
 
 enum Action {
@@ -88,7 +100,8 @@ enum Action {
   DumpLinalgPeeled,
   DumpLinalgVectorized,
   DumpVectorOptimized,
-  DumpVectorOptimizedO1,
+  DumpVectorLowered,
+  DumpLLVMLowered,
   DumpOneShotBufferized,
   DumpMLIRLLVM,
   DumpLLVMIR,
@@ -158,6 +171,49 @@ static void buildBufferizationPipeline(
   // Eliminate redundancies exposed by CSE,
   // including memref self-copies.
   pm.addPass(mlir::createCanonicalizerPass());
+}
+
+// Programmatically executing mlir-opt with the given options
+/*
+./bin/mlir-opt map_vector_lowered.mlir \
+    --lower-affine \
+    --convert-scf-to-cf \
+    --convert-vector-to-llvm \
+    --expand-strided-metadata \
+    --finalize-memref-to-llvm \
+    --convert-arith-to-llvm \
+    --convert-func-to-llvm \
+    --convert-cf-to-llvm \
+    --reconcile-unrealized-casts \
+    --canonicalize \
+    --cse \
+    -o map_llvm.mlir
+*/
+
+static void buildLLVMLoweringPipeline(
+    mlir::OpPassManager &pm) {
+
+    pm.addPass(mlir::createLowerAffinePass());
+
+    pm.addPass(mlir::createSCFToControlFlowPass());
+
+    pm.addPass(mlir::createConvertVectorToLLVMPass(
+      mlir::ConvertVectorToLLVMPassOptions{}
+    ));
+
+    pm.addPass(mlir::memref::createExpandStridedMetadataPass());
+
+    pm.addPass(mlir::createFinalizeMemRefToLLVMConversionPass());
+
+    pm.addPass(mlir::createArithToLLVMConversionPass());
+
+    pm.addPass(mlir::createConvertFuncToLLVMPass());
+
+    pm.addPass(mlir::createConvertControlFlowToLLVMPass());
+
+    pm.addPass(mlir::createReconcileUnrealizedCastsPass());
+
+    addCleanupPasses(pm);
 }
 
 
@@ -232,9 +288,13 @@ static void buildLinalgPipeline(
 
   addCleanupPasses(postBufferPM);
 
-  if (stage == LinalgStage::VectorOptimizedO1)
+  if (stage == LinalgStage::VectorLowered)
     return;
 
+  buildLLVMLoweringPipeline(pm);
+  addCleanupPasses(pm);
+  if (stage == LinalgStage::LLVMLowered)
+    return;
 }
 
 static void buildToyOptimizationPipeline(
@@ -310,10 +370,12 @@ static cl::opt<enum Action> emitAction(
                           "output the MLIR dump after vectorizing linalg ops")),
     cl::values(clEnumValN(DumpVectorOptimized,  "toy-vector-opt",
                           "output the MLIR dump after vector optimization.")),
-    cl::values(clEnumValN(DumpVectorOptimizedO1,  "toy-lower-vector",
+    cl::values(clEnumValN(DumpVectorLowered, "toy-lower-vector",
                           "output the MLIR dump after lowering vector to more hw friendly hw ops.")),
     cl::values(clEnumValN(DumpOneShotBufferized,  "toy-oneshot-bufferize",
                           "output the MLIR dump after one shot bufferization.")),
+    cl::values(clEnumValN(DumpLLVMLowered,  "toy-lower-llvm",
+                          "output the MLIR dump after lowering all the way to llvm.")),
     cl::values(clEnumValN(DumpMLIRLLVM, "mlir-llvm",
                           "output the MLIR dump after llvm lowering")),
     cl::values(clEnumValN(DumpLLVMIR, "llvm", "output the LLVM IR dump")),
@@ -430,9 +492,15 @@ int loadAndProcessMLIR(mlir::MLIRContext &context,
     );
     break;
 
-  case Action::DumpVectorOptimizedO1:
+  case Action::DumpVectorLowered:
     buildLinalgPipeline(
-      pm, LinalgStage::VectorOptimizedO1, tileSizes
+      pm, LinalgStage::VectorLowered, tileSizes
+    );
+    break;
+  
+  case Action::DumpLLVMLowered:
+    buildLinalgPipeline(
+      pm, LinalgStage::LLVMLowered, tileSizes
     );
     break;
   

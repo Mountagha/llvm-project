@@ -52,24 +52,32 @@ target_link_libraries(toyc-ch7
     ${extension_libs}
     MLIRAnalysis
     MLIRArithDialect
+    MLIRArithToLLVM
     MLIRBufferizationDialect
     MLIRBufferizationTransforms
     MLIRBuiltinToLLVMIRTranslation
     MLIRCallInterfaces
     MLIRCastInterfaces
+    MLIRControlFlowToLLVM
     MLIRExecutionEngine
     MLIRFunctionInterfaces
+    MLIRFuncToLLVM
     MLIRIR
     MLIRLinalgDialect
     MLIRLLVMCommonConversion
     MLIRLLVMToLLVMIRTranslation
     MLIRMemRefDialect
+    MLIRMemRefToLLVM
+    MLIRMemRefTransforms
     MLIRParser
     MLIRPass
+    MLIRReconcileUnrealizedCasts
     MLIRSCFDialect
+    MLIRSCFToControlFlow
     MLIRSideEffectInterfaces
     MLIRTargetLLVMIRExport
     MLIRTensorDialect
     MLIRTransforms
     MLIRVectorDialect
+    MLIRVectorToLLVM
     )
