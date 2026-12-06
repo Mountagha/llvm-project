@@ -1,0 +1,12 @@
+toy.func @main() -> tensor<2x2xf64> {
+  %0 = toy.constant dense<[[1.0, 2.0], [3.0, 4.0]]> : tensor<2x2xf64>
+
+  %1 = toy.map(%0 : tensor<2x2xf64>) -> tensor<2x2xf64> {
+  ^bb0(%x : f64):
+    %two = arith.constant 2.0 : f64
+    %result = arith.mulf %x, %two : f64
+    toy.yield %result : f64
+  }
+
+  toy.return %1 : tensor<2x2xf64>
+}

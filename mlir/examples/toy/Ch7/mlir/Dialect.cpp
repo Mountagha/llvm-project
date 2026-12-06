@@ -705,9 +705,6 @@ mlir::LogicalResult MapOp::verify() {
     return emitOpError() << "Block argument type must be f64.";
   }
 
-  llvm::errs() << "[map-verify] terminator seen: "
-               << block.getTerminator()->getName() << "\n";
-
   if (!llvm::isa<toy::YieldOp>(block.getTerminator())) {
     return emitOpError() << "Expect a yieldOp terminator, got "
                         << *block.getTerminator();
@@ -755,20 +752,20 @@ ParseResult MapOp::parse(OpAsmParser &parser, OperationState &result) {
   if (parser.resolveOperand(inputOperand, inputType, result.operands))
     return failure();
   
-    result.addTypes(resultType);
+  result.addTypes(resultType);
 
-    auto tensorType = llvm::dyn_cast<mlir::RankedTensorType>(inputType);
-    if (!tensorType)
-      return parser.emitError(parser.getNameLoc(), "expected ranked tensor input type");
+  auto tensorType = llvm::dyn_cast<mlir::RankedTensorType>(inputType);
+  if (!tensorType)
+    return parser.emitError(parser.getNameLoc(), "expected ranked tensor input type");
 
-    OpAsmParser::Argument blockArg;
-    blockArg.type = tensorType.getElementType();
+  OpAsmParser::Argument blockArg;
+  blockArg.type = tensorType.getElementType();
 
-    mlir::Region *body = result.addRegion();
-    if (parser.parseRegion(*body, {blockArg}))
-      return failure();
+  mlir::Region *body = result.addRegion();
+  if (parser.parseRegion(*body, {blockArg}))
+    return failure();
 
-    return success();
+  return success();
 
 }
 

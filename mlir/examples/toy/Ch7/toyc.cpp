@@ -360,7 +360,7 @@ static cl::opt<enum Action> emitAction(
     cl::values(clEnumValN(DumpMLIR, "mlir", "output the MLIR dump")),
     cl::values(clEnumValN(DumpMLIRAffine, "mlir-affine",
                           "output the MLIR dump after affine lowering")),
-    cl::values(clEnumValN(DumpMLIRLinalg, "mlir-linalg",
+    cl::values(clEnumValN(DumpMLIRLinalg, "toy-to-linalg",
                           "output the MLIR dump after linalg lowering")),
     cl::values(clEnumValN(DumpLinalgTiled, "toy-linalg-tile",
                           "output the MLIR dump after tiling linalg ops")),

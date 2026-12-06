@@ -282,6 +282,87 @@ struct ReduceSumOpLowering:
     }
 };
 
+/// FuncOp Lowering
+namespace {
+
+struct FuncOpLowering:
+    public OpConversionPattern<toy::FuncOp> {
+    
+    using OpConversionPattern<toy::FuncOp>::OpConversionPattern;
+
+    LogicalResult
+    matchAndRewrite(
+        toy::FuncOp op,
+        OpAdaptor adaptor,
+        ConversionPatternRewriter& rewriter) const override {
+        auto func = rewriter.create<func::FuncOp>(
+            op.getLoc(),
+            op.getName(),
+            op.getFunctionType()
+        );
+
+        rewriter.inlineRegionBefore(
+            op.getRegion(),
+            func.getBody(),
+            func.end()
+        );
+
+        rewriter.eraseOp(op);
+
+        return success();
+    }
+};
+}
+
+/// ReturnOp Lowering
+namespace {
+
+struct ReturnOpLowering:
+    public OpConversionPattern<toy::ReturnOp> {
+    
+    using OpConversionPattern<toy::ReturnOp>::OpConversionPattern;
+
+    LogicalResult
+    matchAndRewrite(
+        toy::ReturnOp op,
+        OpAdaptor adaptor,
+        ConversionPatternRewriter & rewriter) const override {
+        
+        rewriter.replaceOpWithNewOp<func::ReturnOp>(
+            op,
+            adaptor.getOperands()
+        );
+
+        return success();
+    }
+};
+}
+
+/// ConstantOp Lowering
+namespace {
+
+struct ConstantOpLowering:
+    public OpConversionPattern<toy::ConstantOp> {
+    
+    using OpConversionPattern<toy::ConstantOp>::OpConversionPattern;
+
+    LogicalResult
+    matchAndRewrite(
+        toy::ConstantOp op,
+        OpAdaptor adaptor,
+        ConversionPatternRewriter & rewriter) const override {
+        
+        rewriter.replaceOpWithNewOp<arith::ConstantOp>(
+            op,
+            op.getType(),
+            op.getValueAttr()
+        );
+
+        return success();
+    }
+};
+}
+
 } // namespace
 
 //===----------------------------------------------------------------------===//
@@ -301,6 +382,8 @@ struct ToyToLinalgLoweringPass
   void getDependentDialects(DialectRegistry &registry) const override {
     registry.insert<arith::ArithDialect,
                     tensor::TensorDialect,
+                    func::FuncDialect,
+                    BuiltinDialect,
                     linalg::LinalgDialect>();
   }
   void runOnOperation() final;
@@ -318,6 +401,7 @@ void ToyToLinalgLoweringPass::runOnOperation() {
   // `linalg`, `Arith`, and `tensor` dialects.
   target.addLegalDialect<BuiltinDialect,
                         linalg::LinalgDialect,
+                        func::FuncDialect,
                         arith::ArithDialect,
                         tensor::TensorDialect>();
 
@@ -327,13 +411,22 @@ void ToyToLinalgLoweringPass::runOnOperation() {
   target.addIllegalOp<
     toy::MatMulOp,
     toy::MapOp,
-    toy::ReduceSumOp>();
+    toy::ReduceSumOp,
+    toy::FuncOp,
+    toy::ConstantOp,
+    toy::ReturnOp>();
 
   // Now that the conversion target has been defined, we just need to provide
   // the set of patterns that will lower the Toy operations.
   RewritePatternSet patterns(context);
-  patterns.add<MatMulOpLowering, MapOpLowering, ReduceSumOpLowering>(
-      &getContext());
+  patterns.add<
+    MatMulOpLowering,
+    MapOpLowering,
+    ReduceSumOpLowering,
+    FuncOpLowering,
+    ConstantOpLowering,
+    ReturnOpLowering>
+    (&getContext());
 
   // With the target and rewrite patterns defined, we can now attempt the
   // conversion. The conversion will signal failure if any of our `illegal`
