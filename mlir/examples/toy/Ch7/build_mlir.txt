@@ -20,3 +20,24 @@ ninja mlir-opt mlir-translate toyc-ch7
     // running a filecheck test
 
      ! ./bin/toyc-ch7 -x=mlir -emit=mlir /tmp/tests/rank_zero.mlir 2>&1 | FileCheck-20 ../mlir/examples/toy/Ch7/tests/reduce_sum.mlir --check-prefix=RANK-ZERO
+
+
+// llvm-ir to llvm
+./bin/mlir-translate \
+    --mlir-to-llvmir map_llvm.mlir \
+    -o map.ll
+
+// verify the generated llvm ir.
+./bin/opt \
+    -passes=verify \
+    -disable-output map.ll
+
+// optimize the llvm 
+./bin/opt \
+    -passes='default<O3>' \
+    -S map.ll \
+    -o map_opt.ll
+
+// generate assembly for the llvm ir using native instr
+./bin/llc -O3 -mcpu=native \
+    map.ll -o map.s

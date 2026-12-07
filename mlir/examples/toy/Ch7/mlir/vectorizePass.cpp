@@ -11,7 +11,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -23,6 +22,8 @@
 #include "mlir/Interfaces/TilingInterface.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Pass/Pass.h"
 #include "toy/Dialect.h"
 #include "toy/Passes.h"
@@ -125,6 +126,7 @@ namespace {
         void runOnOperation() final;
     };
 }
+
 // extract the native shape computation method
 static std::optional<mlir::SmallVector<int64_t>> getNativeShape(Operation *op) {
     VectorType vecType;
@@ -188,3 +190,121 @@ void VectorOptimizationPass::runOnOperation() {
 std::unique_ptr<mlir::Pass> mlir::toy::createVectorOptimizationPass() {
     return std::make_unique<VectorOptimizationPass>();
 }
+
+namespace {
+
+    struct VectorChainSchedulingPass
+        : public PassWrapper<VectorChainSchedulingPass, OperationPass<func::FuncOp>> {
+        MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(VectorChainSchedulingPass)
+        StringRef getArgument() const override { return "toy-vector-chain-opt"; }
+        StringRef getDescription() const override {
+            return "A simple instr scheduling pass that move ops around to diminish register pressure.";
+        }
+
+        void getDependentDialects(DialectRegistry &registry) const override {
+            registry.insert<
+                vector::VectorDialect,
+                arith::ArithDialect,
+                tensor::TensorDialect,
+                scf::SCFDialect,
+                linalg::LinalgDialect>();
+        }
+        void runOnOperation() final;
+    };
+}
+
+namespace {
+static bool canSinkRead(
+    vector::TransferReadOp readOp,
+    Operation *destination,
+    AliasAnalysis &alyasAnalysis
+) {
+    // Read and the op should be in the same block.
+    if (readOp->getBlock() != destination->getBlock())
+        return false;
+    // Read must be before the destination op
+    if (!readOp->isBeforeInBlock(destination))
+        return false;
+    mlir::Block* b = readOp->getBlock();
+    // std::next so that we start at the op after readOp.
+    auto itBegin = std::next(readOp->getIterator());
+    auto itEnd = destination->getIterator();
+
+    for (auto &op : llvm::make_range(itBegin, itEnd)) {
+        // check the alias between the current op and the readOp
+        auto effect = alyasAnalysis.getModRef(
+            &op, readOp.getSource());
+        //if (!(effect.isNoModRef()))
+        if (effect.isMod())
+            return false;
+    }
+
+    return true;
+}
+}
+
+// Schedule each unrolled vector chain as (read -> compute -> write)
+// to minimize live vector register pressure.
+void VectorChainSchedulingPass::runOnOperation() {
+    MLIRContext *ctx = &getContext();
+    IRRewriter rewriter(ctx);
+    func::FuncOp funcOp = getOperation();
+    mlir::AliasAnalysis &aliasAnalysis = getAnalysis<mlir::AliasAnalysis>();
+
+    funcOp.walk([&](mlir::scf::ForOp forOp) {
+        mlir::Block *body = forOp.getBody();
+
+        // Collect writes in original program order.
+        mlir::SmallVector<mlir::vector::TransferWriteOp> writes;
+        for (mlir::Operation &op: *body) {
+            if (auto writeOp = llvm::dyn_cast<mlir::vector::TransferWriteOp>(&op)) {
+                writes.push_back(writeOp);
+            }
+        }
+
+        for (auto writeOp : writes) {
+            // enforce that transfer operations are only use memref instead of tensors.
+            if (!isa<MemRefType>(writeOp.getBase().getType()))
+                continue;
+            // Trace the vector value being stored (e.g. %1 = arith.mulf %0 %cst)
+            mlir::Operation *computeOp = writeOp.getVector().getDefiningOp();
+            if (!computeOp || computeOp->getBlock() != body || !computeOp->hasOneUse())
+                continue;
+            
+            // ONly move pure operations so we don't reorder side-effecting ops
+            if (!mlir::isPure(computeOp))
+                continue;
+            
+            // Move computeOp right before writeOp.   
+            rewriter.moveOpBefore(computeOp, writeOp);
+
+            // Sink pure single-use operands (such as vector.transfer_read) right before computeOp.
+            for (mlir::Value operand : computeOp->getOperands()) {
+                mlir::Operation *defOp = operand.getDefiningOp();
+                if (!defOp || defOp->getBlock() != body || !defOp->hasOneUse())
+                    continue;
+
+                // Safe to move vector.transfer_read when reading from a distinct buffer
+                // (e.g %subview vs %subview_1) and indices are already defined above
+                 
+                if (auto readOp = llvm::dyn_cast<mlir::vector::TransferReadOp>(defOp)) {
+                    // ensure that we can sink it
+                    if (!canSinkRead(readOp, computeOp, aliasAnalysis))
+                        continue;
+                    // Ensure all operands of defOp dominate computeOp before moving.
+                    bool operandsReady = llvm::all_of(defOp->getOperands(), [&](mlir::Value v) {
+                        mlir::Operation *op = v.getDefiningOp();
+                        return !op || op->getBlock() != body || op->isBeforeInBlock(computeOp);
+                    });
+                    if (operandsReady)
+                        rewriter.moveOpBefore(defOp, computeOp);
+                } 
+            }
+        }
+    });
+}
+
+std::unique_ptr<mlir::Pass> mlir::toy::createVectorChainSchedulingPass() {
+    return std::make_unique<VectorChainSchedulingPass>();
+}
+
