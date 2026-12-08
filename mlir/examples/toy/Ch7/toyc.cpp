@@ -86,6 +86,7 @@ enum class LinalgStage {
   Vectorized,
   Bufferized,
   VectorOptimized,
+  VectorChainOpt,
   VectorLowered,
   LLVMLowered
 };
@@ -101,6 +102,7 @@ enum Action {
   DumpLinalgVectorized,
   DumpVectorOptimized,
   DumpVectorLowered,
+  DumpVectorChainOpt,
   DumpLLVMLowered,
   DumpOneShotBufferized,
   DumpMLIRLLVM,
@@ -283,6 +285,15 @@ static void buildLinalgPipeline(
     return;
 
   postBufferPM.addPass(
+    mlir::toy::createVectorChainSchedulingPass()
+  );
+
+  addCleanupPasses(postBufferPM);
+
+  if (stage == LinalgStage::VectorChainOpt)
+    return;
+
+  postBufferPM.addPass(
     mlir::toy::createLowerVectorTransfersPass()
   );
 
@@ -372,6 +383,8 @@ static cl::opt<enum Action> emitAction(
                           "output the MLIR dump after vector optimization.")),
     cl::values(clEnumValN(DumpVectorLowered, "toy-lower-vector",
                           "output the MLIR dump after lowering vector to more hw friendly hw ops.")),
+    cl::values(clEnumValN(DumpVectorChainOpt, "toy-vector-chain-opt",
+                          "output the MLIR dump after vector ops have been scheduled.")),
     cl::values(clEnumValN(DumpOneShotBufferized,  "toy-oneshot-bufferize",
                           "output the MLIR dump after one shot bufferization.")),
     cl::values(clEnumValN(DumpLLVMLowered,  "toy-lower-llvm",
@@ -483,6 +496,12 @@ int loadAndProcessMLIR(mlir::MLIRContext &context,
   case Action::DumpVectorOptimized:
     buildLinalgPipeline(
       pm, LinalgStage::VectorOptimized, tileSizes
+    );
+    break;
+
+  case Action::DumpVectorChainOpt:
+    buildLinalgPipeline(
+      pm, LinalgStage::VectorChainOpt, tileSizes
     );
     break;
 

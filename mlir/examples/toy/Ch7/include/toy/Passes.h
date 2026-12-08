@@ -53,6 +53,8 @@ std::unique_ptr<mlir::Pass> createVectorOptimizationPass();
 /// Create a pass to Lower vectors ops to more hardware friendly ops.
 std::unique_ptr<mlir::Pass> createLowerVectorTransfersPass();
 
+/// Create a vector scheduling pass.
+std::unique_ptr<mlir::Pass> createVectorChainSchedulingPass();
 } // namespace toy
 } // namespace mlir
 
