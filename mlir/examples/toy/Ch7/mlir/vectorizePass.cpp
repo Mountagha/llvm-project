@@ -198,7 +198,8 @@ namespace {
         MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(VectorChainSchedulingPass)
         StringRef getArgument() const override { return "toy-vector-chain-opt"; }
         StringRef getDescription() const override {
-            return "A simple instr scheduling pass that move ops around to diminish register pressure.";
+            return " A simple vector scheduling pass that moves ops around to minimize \
+            register pressure.";
         }
 
         void getDependentDialects(DialectRegistry &registry) const override {
@@ -214,29 +215,64 @@ namespace {
 }
 
 namespace {
+static bool conflicsWithRead(
+    mlir::Operation *candidateOp,
+    mlir::Value readSrc,
+    mlir::AliasAnalysis &aliasAnalysis
+) {
+    // check explicit deallocation on aliasing memref.
+    if (auto deallocOp = llvm::dyn_cast<mlir::memref::DeallocOp>(candidateOp)) {
+        if(!aliasAnalysis.alias(readSrc, deallocOp.getMemref()).isNo())
+            return true;
+    } else if (mlir::hasEffect<mlir::MemoryEffects::Free>(candidateOp)) {
+        if (!aliasAnalysis.getModRef(candidateOp, readSrc).isNoModRef())
+            return true;
+    }
+
+    // Check whether candidateOp modifies memory aliasing readSrc
+    if (aliasAnalysis.getModRef(candidateOp, readSrc).isMod())
+        return true;
+    return false;
+}
+
 static bool canSinkRead(
     vector::TransferReadOp readOp,
     Operation *destination,
-    AliasAnalysis &alyasAnalysis
+    AliasAnalysis &aliasAnalysis
 ) {
+    // We only allow this for MemRefType.
+    if (!isa<MemRefType>(readOp.getBase().getType()))
+        return false;
     // Read and the op should be in the same block.
     if (readOp->getBlock() != destination->getBlock())
         return false;
     // Read must be before the destination op
     if (!readOp->isBeforeInBlock(destination))
         return false;
-    mlir::Block* b = readOp->getBlock();
+
     // std::next so that we start at the op after readOp.
     auto itBegin = std::next(readOp->getIterator());
     auto itEnd = destination->getIterator();
+    mlir::Value readSrc = readOp.getBase();
 
     for (auto &op : llvm::make_range(itBegin, itEnd)) {
-        // check the alias between the current op and the readOp
-        auto effect = alyasAnalysis.getModRef(
-            &op, readOp.getSource());
-        //if (!(effect.isNoModRef()))
-        if (effect.isMod())
+        if (conflicsWithRead(&op, readSrc, aliasAnalysis))
             return false;
+
+        // Explicitely walk nested regions/blocks if `op` has any.
+        if (op.getNumRegions() > 0) {
+            bool nestedConflict = false;
+            op.walk([&](mlir::Operation *nestedOp) {
+                if (nestedOp == &op)
+                    return;
+                if (conflicsWithRead(nestedOp, readSrc, aliasAnalysis)) {
+                    nestedConflict = true;
+                    return; // Note: WalkResult::interrupt() stops early if needed
+                }
+            });
+            if (nestedConflict)
+                return false;
+        }
     }
 
     return true;
