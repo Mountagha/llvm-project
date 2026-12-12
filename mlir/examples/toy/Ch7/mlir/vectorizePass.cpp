@@ -86,17 +86,21 @@ void VectorizePass::runOnOperation() {
             return;
         toVectorize.push_back(op);
     });
-
     for(linalg::LinalgOp op : toVectorize) {
         rewriter.setInsertionPoint(op);
 
-        if(failed(linalg::vectorize(
+        auto vectorized_op = linalg::vectorize(
             rewriter,
-            op.getOperation()))) {
-                op->emitError("failed to vectorize operation.");
-                signalPassFailure();
-                return;
+            op.getOperation()
+        );
+        
+        if(failed(vectorized_op)) {
+            op->emitError("failed to vectorize operation.");
+            signalPassFailure();
+            return;
         }
+
+        rewriter.replaceOp(op, vectorized_op->replacements);
 
     }
 

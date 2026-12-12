@@ -146,7 +146,7 @@ void LinalgTilingPass::runOnOperation() {
         }
 
         // Replace the original matmul with the tiled results
-        rewriter.replaceOp(tilingOp, tiled->mergeResult.replacements);
+        rewriter.replaceOp(tilingOp, tiled->replacements);
     }
 
 }

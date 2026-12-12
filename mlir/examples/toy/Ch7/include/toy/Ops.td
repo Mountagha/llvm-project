@@ -468,11 +468,6 @@ def NegOp : Toy_Op<"neg", [Pure, SameOperandsAndResultType]> {
   let arguments = (ins F64Tensor:$input);
   let results = (outs F64Tensor:$output);
 
-  // Allow building a NegOp with from the input operand.
-  //let builders = [
-  //  OpBuilder<(ins "Value":$input)>
-  //];
-
   //   toy.neg %x : tensor<...xf64>
   let assemblyFormat = "$input attr-dict `:` type($input)";
 
@@ -489,11 +484,6 @@ def MaxOp : Toy_Op<"max",[Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInterf
   let arguments = (ins F64Tensor:$lhs, F64Tensor:$rhs);
   let results = (outs F64Tensor:$result);
 
-  // Allow building a MaxOP with only the 2 inputs tensors
-  //let builders = [
-  //  OpBuilder<(ins "Value":$lhs, "Value":$rhs)>
-  //];
-
   // Simple assembly format: "toy.max %lhs, %rhs"
   //let assemblyFormat = "$lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)";
   let hasCanonicalizer = 1;
@@ -509,14 +499,8 @@ def ReluOp : Toy_Op<"relu", [Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInt
   let arguments = (ins F64Tensor:$input);
   let results = (outs F64Tensor:$output);
 
-  // Builder.
-  //let builders = [
-  //  OpBuilder<(ins "Value":$v)>
-  //];
-
   let assemblyFormat = "$input attr-dict `:` type($input)";
   let hasCanonicalizer = 1;
-  //let hasVerifier = 0;
 }
 
 def ReduceSumOp : Toy_Op<"reduce_sum", [Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>]> {
@@ -532,11 +516,15 @@ def ReduceSumOp : Toy_Op<"reduce_sum", [Pure, DeclareOpInterfaceMethods<ShapeInf
   let arguments = (ins F64Tensor:$input, I64Attr:$axis);
   let results = (outs F64Tensor:$result);
 
+  let builders = [
+    OpBuilder<(ins "Value":$input, "int64_t":$axis)>
+  ];
+
   let hasVerifier = 1;
-  // let hasCanonicalizer = 1;
+  let hasCanonicalizer = 1;
   let hasFolder = 1;
 
-  let assemblyFormat = "$input attr-dict `:` type($input) `->` type($result)";
+  let assemblyFormat = "$input prop-dict attr-dict `:` type($input) `->` type($result)";
 }
 
 def ReduceMaxOp : Toy_Op<"reduce_max", [Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>]> {
@@ -552,11 +540,15 @@ def ReduceMaxOp : Toy_Op<"reduce_max", [Pure, DeclareOpInterfaceMethods<ShapeInf
   let arguments = (ins F64Tensor:$input, I64Attr:$axis);
   let results = (outs F64Tensor:$result);
 
+  let builders = [
+    OpBuilder<(ins "Value":$input, "int64_t":$axis)>
+  ];
+
   let hasVerifier = 1;
   let hasCanonicalizer = 1;
   let hasFolder = 1;
 
-  let assemblyFormat = "$input attr-dict `:` type($input) `->` type($result)";
+  let assemblyFormat = "$input prop-dict attr-dict `:` type($input) `->` type($result)";
 }
 
 def MatMulOp : Toy_Op<"matmul", [Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>]> {
@@ -572,6 +564,10 @@ def MatMulOp : Toy_Op<"matmul", [Pure, DeclareOpInterfaceMethods<ShapeInferenceO
 
   let arguments = (ins F64Tensor:$lhs, F64Tensor:$rhs);
   let results = (outs F64Tensor:$result);
+
+  let builders = [
+    OpBuilder<(ins "Value":$lhs, "Value":$rhs)>
+  ];
 
   let hasVerifier = 1;
   let assemblyFormat = "$lhs `,` $rhs attr-dict `:` "
@@ -594,12 +590,17 @@ def MapOp : Toy_Op<"map", [Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInter
   let results = (outs F64Tensor:$result);
   let regions = (region SizedRegion<1>:$body);
   
+  let builders = [
+    OpBuilder<(ins "Value":$input, "mlir::Type":$resultType)>
+  ];
+
   let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
 }
 
 def YieldOp : Toy_Op<"yield", [Pure, Terminator]> {
   let arguments = (ins F64:$value);
+
   let assemblyFormat = "$value attr-dict `:` type($value)";
 }
 

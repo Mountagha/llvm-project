@@ -543,7 +543,7 @@ private:
       auto inputType = llvm::cast<mlir::RankedTensorType>(input.getType());
 
       // Build the mapOp.
-      auto mapOp = builder.create<MapOp>(location, inputType, input);
+      auto mapOp = MapOp::create(builder, location, inputType, input);
       /*
       llvm::errs() << "[map] block created, terminator now: ";
       if (!block->empty())
@@ -590,7 +590,7 @@ private:
           return nullptr;
         
         // Emit toy.yield with the scalar result
-        builder.create<YieldOp>(location, bodyResult);
+        YieldOp::create(builder, location, bodyResult);
 
         llvm::errs() << "[map] after yield, terminator: ";
         if (!block->empty())
@@ -632,7 +632,7 @@ private:
         return nullptr;
       }
       mlir::Value input = operands[0];
-      return builder.create<NegOp>(location, input.getType(), input);
+      return NegOp::create(builder, location, input.getType(), input);
     }
 
     if (callee == "max") {
@@ -643,7 +643,7 @@ private:
       }
       mlir::ValueRange inputs{operands[0], operands[1]};
       mlir::Type resultType = operands[0].getType();
-      return builder.create<MaxOp>(location, resultType, inputs);
+      return MaxOp::create(builder, location, resultType, inputs);
     }
 
     if (callee == "relu") {
@@ -653,7 +653,7 @@ private:
         return nullptr;
       }
       mlir::Value input = operands[0];
-      return builder.create<ReluOp>(location, input.getType(), input);
+      return ReluOp::create(builder, location, input.getType(), input);
     }
 
     if (callee == "reduce_sum") {
@@ -685,7 +685,7 @@ private:
 
       auto resultType = mlir::RankedTensorType::get(resultShape, inputType.getElementType());
 
-      return builder.create<ReduceSumOp>(location, resultType, input, axis);
+      return ReduceSumOp::create(builder, location, resultType, input, axis);
     }
 
     if (callee == "reduce_max") {
@@ -716,7 +716,7 @@ private:
 
       auto resultType = mlir::RankedTensorType::get(resultShape, inputType.getElementType());
 
-      return builder.create<ReduceMaxOp>(location, resultType, input, axis);
+      return ReduceMaxOp::create(builder, location, resultType, input, axis);
     }
 
     if (callee == "matmul") {
@@ -735,7 +735,7 @@ private:
       auto resultType = mlir::RankedTensorType::get(
           {lhsType.getDimSize(0), rhsType.getDimSize(1)},
           lhsType.getElementType());
-      return builder.create<MatMulOp>(location, resultType, lhs, rhs);
+      return MatMulOp::create(builder, location, resultType, lhs, rhs);
     }
 
 

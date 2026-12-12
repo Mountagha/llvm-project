@@ -21,9 +21,11 @@
 #include "toy/Passes.h"
 
 #include "mlir/Dialect/Affine/Transforms/Passes.h"
-#include "mlir/Dialect/Affine/Passes.h"
 #include "mlir/Dialect/MemRef/Transforms/Passes.h"
+#include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/Dialect/LLVMIR/Transforms/Passes.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/ExecutionEngine/ExecutionEngine.h"
 #include "mlir/ExecutionEngine/OptUtils.h"
 #include "mlir/IR/AsmState.h"
@@ -69,11 +71,13 @@
 
 #include "mlir/Dialect/Arith/Transforms/BufferizableOpInterfaceImpl.h"
 #include "mlir/Dialect/Bufferization/Transforms/FuncBufferizableOpInterfaceImpl.h"
+#include "mlir/Dialect/Bufferization/Transforms/BufferizableOpInterfaceImpl.h"
 #include "mlir/Dialect/Linalg/Transforms/BufferizableOpInterfaceImpl.h"
 #include "mlir/Dialect/SCF/Transforms/BufferizableOpInterfaceImpl.h"
 #include "mlir/Dialect/Tensor/Transforms/BufferizableOpInterfaceImpl.h"
 #include "mlir/Dialect/Vector/Transforms/BufferizableOpInterfaceImpl.h"
-// #include "mlir/Dialect/Vector/Transforms/SubsetOpInterfaceImpl.h"
+#include "mlir/Dialect/SCF/IR/ValueBoundsOpInterfaceImpl.h"
+#include "mlir/Dialect/Vector/Transforms/SubsetOpInterfaceImpl.h"
 
 using namespace toy;
 namespace cl = llvm::cl;
@@ -141,6 +145,8 @@ static void registerBufferizationInterfaces(
 
   mlir::bufferization::func_ext::
       registerBufferizableOpInterfaceExternalModels(registry);
+  
+  mlir::bufferization::registerBufferizableOpInterfaceExternalModels(registry);
 }
 
 static void addCleanupPasses(
@@ -164,6 +170,8 @@ static void buildBufferizationPipeline(
   pm.addPass(
     mlir::bufferization::createEmptyTensorToAllocTensorPass()
   );
+
+  pm.addPass(mlir::createCanonicalizerPass());
 
   pm.addPass(
     mlir::bufferization::createOneShotBufferizePass(opts)
@@ -661,6 +669,8 @@ int main(int argc, char **argv) {
   registry.insert<mlir::arith::ArithDialect,
                   mlir::tensor::TensorDialect,
                   mlir::linalg::LinalgDialect,
+                  mlir::scf::SCFDialect,
+                  mlir::ub::UBDialect,
                   mlir::func::FuncDialect>();
   
   // Register bufferization capabilities.

@@ -311,6 +311,22 @@ void ReluOp::inferShapes()  { getResult().setType(getInput().getType()); }
 //===----------------------------------------------------------------------===//
 // ReduceSumOp
 //===----------------------------------------------------------------------===//
+void ReduceSumOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
+                        mlir::Value input, int64_t axis) {
+  auto inputType = llvm::cast<RankedTensorType>(input.getType());
+  SmallVector<int64_t> shape(inputType.getShape());
+  shape.erase(shape.begin() + axis);
+  auto resultType = RankedTensorType::get(shape, inputType.getElementType());
+  state.addTypes(resultType);
+  state.addOperands(input);
+  state.addAttribute("axis", builder.getI64IntegerAttr(axis));
+}
+
+void ReduceSumOp::getCanonicalizationPatterns(mlir::RewritePatternSet &results,
+                                             mlir::MLIRContext *context) {
+  // No canonicalization patterns defined yet
+}
+
 llvm::LogicalResult ReduceSumOp::verify() {
   auto inputType = llvm::dyn_cast<mlir::RankedTensorType>(getInput().getType());
   if (!inputType) {
@@ -368,6 +384,17 @@ void ReduceSumOp::inferShapes() {
 //===----------------------------------------------------------------------===//
 // ReduceMaxOp
 //===----------------------------------------------------------------------===//
+void ReduceMaxOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
+                        mlir::Value input, int64_t axis) {
+  auto inputType = llvm::cast<RankedTensorType>(input.getType());
+  SmallVector<int64_t> shape(inputType.getShape());
+  shape.erase(shape.begin() + axis);
+  auto resultType = RankedTensorType::get(shape, inputType.getElementType());
+  state.addTypes(resultType);
+  state.addOperands(input);
+  state.addAttribute("axis", builder.getI64IntegerAttr(axis));
+}
+
 llvm::LogicalResult ReduceMaxOp::verify() {
   auto inputType = llvm::dyn_cast<mlir::RankedTensorType>(getInput().getType());
   if (!inputType) {
@@ -651,6 +678,20 @@ llvm::LogicalResult MaxOp::verify() {
   return success();
 }
 
+//===----------------------------------------------------------------------===//
+// MatMulOp
+//===----------------------------------------------------------------------===//
+void MatMulOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
+                     mlir::Value lhs, mlir::Value rhs) {
+  auto lhsType = llvm::cast<RankedTensorType>(lhs.getType());
+  auto rhsType = llvm::cast<RankedTensorType>(rhs.getType());
+  auto resultType = RankedTensorType::get(
+    {lhsType.getDimSize(0), rhsType.getDimSize(1)},
+    lhsType.getElementType());
+  state.addTypes(resultType);
+  state.addOperands({lhs, rhs});
+}
+
 llvm::LogicalResult MatMulOp::verify() {
   auto lhsType = llvm::dyn_cast<RankedTensorType>(getLhs().getType());
   auto rhsType = llvm::dyn_cast<RankedTensorType>(getRhs().getType());
@@ -686,6 +727,19 @@ void MatMulOp::inferShapes() {
   getResult().setType(RankedTensorType::get(
     {lhsType.getDimSize(0), rhsType.getDimSize(1)},
     lhsType.getElementType()));
+}
+
+//===----------------------------------------------------------------------===//
+// MapOp
+//===----------------------------------------------------------------------===//
+void MapOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
+                  mlir::Value input, mlir::Type resultType) {
+  state.addTypes(resultType);
+  state.addOperands(input);
+  Region *region = state.addRegion();
+  region->push_back(new Block());
+  Block &body = region->front();
+  body.addArgument(builder.getF64Type(), builder.getUnknownLoc());
 }
 
 mlir::LogicalResult MapOp::verify() {

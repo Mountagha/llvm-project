@@ -68,15 +68,16 @@ struct MatMulOpLowering
 
         auto resultTensorType = llvm::cast<RankedTensorType>(op.getResult().getType());
 
-        auto out = rewriter.create<tensor::EmptyOp>(
-            loc, resultTensorType, ValueRange{}
+        auto out = tensor::EmptyOp::create(
+            rewriter, loc, resultTensorType, ValueRange{}
         );
 
         auto elementType = llvm::cast<FloatType>(resultTensorType.getElementType());
         auto zeroAttr = rewriter.getFloatAttr(elementType, 0.0);
-        Value zero = rewriter.create<arith::ConstantOp>(loc, zeroAttr);
+        Value zero = arith::ConstantOp::create(rewriter, loc, zeroAttr);
 
-        auto fillOp = rewriter.create<linalg::FillOp>(
+        auto fillOp = linalg::FillOp::create(
+            rewriter,
             loc,
             ValueRange { zero },
             ValueRange { out }
@@ -84,9 +85,9 @@ struct MatMulOpLowering
 
         Value initializedOutput = fillOp.getResult(0);
 
-        auto matmulOp = rewriter.create<linalg::MatmulOp>(
+        auto matmulOp = linalg::MatmulOp::create(
+            rewriter,
             loc,
-            resultTensorType,
             ValueRange {lhs, rhs},
             ValueRange { initializedOutput }
         );
@@ -138,8 +139,11 @@ struct MapOpLowering:
         }
 
         // Create destination tensor.
-        Value output = rewriter.create<tensor::EmptyOp>(
-            loc, resultTensorType, ValueRange{}
+        Value output = tensor::EmptyOp::create(
+            rewriter,
+            loc,
+            resultTensorType,
+            ValueRange {}
         );
 
         AffineMap identityMap = 
@@ -154,7 +158,8 @@ struct MapOpLowering:
             rank, utils::IteratorType::parallel
         );
 
-        auto linalgMapOp = rewriter.create<linalg::GenericOp>(
+        auto linalgMapOp = linalg::GenericOp::create (
+            rewriter,
             loc,
             TypeRange{ resultTensorType },
             ValueRange { input },
@@ -176,7 +181,7 @@ struct MapOpLowering:
                 auto toy_yield = llvm::cast<toy::YieldOp>(body.getTerminator());
                 Value linalg_yielded = mapping.lookup(toy_yield.getOperand());
 
-                b.create<linalg::YieldOp>(l, linalg_yielded);
+                linalg::YieldOp::create(b, l, linalg_yielded);
 
             }
         );
@@ -215,15 +220,18 @@ struct ReduceSumOpLowering:
                 op, "invalid reduction axis"
         );
 
-        auto out = rewriter.create<tensor::EmptyOp>(
-            loc, resultTensorType, ValueRange{}
+        auto out = tensor::EmptyOp::create(
+            rewriter, loc, resultTensorType, ValueRange{}
         );
 
         auto elementType = llvm::cast<FloatType>(resultTensorType.getElementType());
         auto zeroAttr = rewriter.getFloatAttr(elementType, 0.0);
-        Value zero = rewriter.create<arith::ConstantOp>(loc, zeroAttr);
+        Value zero = arith::ConstantOp::create(
+            rewriter, loc, zeroAttr
+        );
 
-        auto fillOp = rewriter.create<linalg::FillOp>(
+        auto fillOp = linalg::FillOp::create(
+            rewriter,
             loc,
             ValueRange { zero },
             ValueRange { out }
@@ -263,7 +271,8 @@ struct ReduceSumOpLowering:
             outputMap
         };
 
-        auto reduceSumOp = rewriter.create<linalg::GenericOp>(
+        auto reduceSumOp = linalg::GenericOp::create(
+            rewriter,
             loc,
             TypeRange { resultTensorType },
             ValueRange { input },
@@ -271,8 +280,8 @@ struct ReduceSumOpLowering:
             indexingMaps,
             iteratorTypes,
             [&] (OpBuilder &b, Location l, ValueRange args) {
-                Value sum = b.create<arith::AddFOp>(l, args[0], args[1]);
-                b.create<linalg::YieldOp>(l, sum);
+                Value sum = arith::AddFOp::create(b, l, args[0], args[1]);
+                linalg::YieldOp::create(b, l, sum);
             }
         );
 
@@ -295,7 +304,8 @@ struct FuncOpLowering:
         toy::FuncOp op,
         OpAdaptor adaptor,
         ConversionPatternRewriter& rewriter) const override {
-        auto func = rewriter.create<func::FuncOp>(
+        auto func = func::FuncOp::create(
+            rewriter,
             op.getLoc(),
             op.getName(),
             op.getFunctionType()
