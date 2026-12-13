@@ -23,6 +23,7 @@
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Interfaces/InferTypeOpInterface.h"
 #include "toy/ShapeInferenceInterface.h"
+#include "toy/ComputeCostInterface.h"
 
 namespace mlir {
 namespace toy {

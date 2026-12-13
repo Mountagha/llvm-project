@@ -383,10 +383,6 @@ private:
         return mlir::failure();
     }
 
-    llvm::errs() << "[return-emitter] creating toy.return at ";
-    location.print(llvm::errs());
-    llvm::errs() << "\n";
-
     // Otherwise, this return operation has zero operands.
     ReturnOp::create(builder, location,
                      expr ? ArrayRef(expr) : ArrayRef<mlir::Value>());
@@ -545,7 +541,6 @@ private:
       // Build the mapOp.
       auto mapOp = MapOp::create(builder, location, inputType, input);
       /*
-      llvm::errs() << "[map] block created, terminator now: ";
       if (!block->empty())
         block->back().print(llvm::errs());
       else
@@ -625,6 +620,16 @@ private:
       return TransposeOp::create(builder, location, operands[0]);
     }
     
+    if (callee == "add") {
+      if (call.getArgs().size() != 2) {
+        emitError(location, "MLIR codegen encountered an error: toy.add "
+                            "takes exactly two arguments");
+        return nullptr;
+      }
+      mlir::Type resultType = operands[0].getType();
+      return AddOp::create(builder, location, resultType, operands[0], operands[1]);
+    }
+    
     if (callee == "neg") {
       if (call.getArgs().size() != 1) {
         emitError(location, "MLIR codegen encountered an error: toy.neg "
@@ -641,9 +646,13 @@ private:
                             "takes exactly two arguments");
         return nullptr;
       }
-      mlir::ValueRange inputs{operands[0], operands[1]};
       mlir::Type resultType = operands[0].getType();
-      return MaxOp::create(builder, location, resultType, inputs);
+      return MaxOp::create(
+        builder,
+        location,
+        resultType,
+        mlir::ValueRange{operands[0], operands[1]}
+      );
     }
 
     if (callee == "relu") {

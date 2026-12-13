@@ -20,6 +20,7 @@ include "mlir/Interfaces/CastInterfaces.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
 include "toy/ShapeInferenceInterface.td"
+include "toy/ComputeCostInterface.td"
 
 // Provide a definition of the 'toy' dialect in the ODS framework so that we
 // can define our operations.
@@ -118,7 +119,11 @@ def ConstantOp : Toy_Op<"constant",
 //===----------------------------------------------------------------------===//
 
 def AddOp : Toy_Op<"add",
-    [Pure, DeclareOpInterfaceMethods<ShapeInferenceOpInterface>]> {
+    [
+      Pure,
+      DeclareOpInterfaceMethods<ShapeInferenceOpInterface>,
+      DeclareOpInterfaceMethods<ComputeCostInterface>
+]> {
   let summary = "element-wise addition operation";
   let description = [{
     The "add" operation performs element-wise addition between two tensors.

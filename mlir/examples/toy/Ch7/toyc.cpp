@@ -19,6 +19,7 @@
 #include "toy/MLIRGen.h"
 #include "toy/Parser.h"
 #include "toy/Passes.h"
+#include "toy/ComputeCostInterfaceImpl.h"
 
 #include "mlir/Dialect/Affine/Transforms/Passes.h"
 #include "mlir/Dialect/MemRef/Transforms/Passes.h"
@@ -100,6 +101,7 @@ enum Action {
   None,
   DumpAST,
   DumpMLIR,
+  DumpCost,
   DumpMLIRAffine,
   DumpMLIRLinalg,
   DumpLinalgTiled,
@@ -335,6 +337,22 @@ static void buildToyOptimizationPipeline(
   addCleanupPasses(toyPM);
 }
 
+static void buildToyComputeCostPipeline(
+  mlir::OpPassManager &pm
+) {
+  pm.addPass(mlir::createInlinerPass());
+
+  auto &toyPM = pm.nest<mlir::toy::FuncOp>();
+  toyPM.addPass(
+    mlir::toy::createShapeInferencePass()
+  );
+
+  toyPM.addPass(
+    mlir::toy::createCostAnalysisPass()
+  );
+  addCleanupPasses(toyPM);
+}
+
 static void buildAffinePipeline(
   mlir::OpPassManager &pm,
   bool enableOpt
@@ -378,6 +396,7 @@ static cl::opt<enum Action> emitAction(
     "emit", cl::desc("Select the kind of output desired"),
     cl::values(clEnumValN(DumpAST, "ast", "output the AST dump")),
     cl::values(clEnumValN(DumpMLIR, "mlir", "output the MLIR dump")),
+    cl::values(clEnumValN(DumpCost, "cost", "output the costs of ops")),
     cl::values(clEnumValN(DumpMLIRAffine, "mlir-affine",
                           "output the MLIR dump after affine lowering")),
     cl::values(clEnumValN(DumpMLIRLinalg, "toy-to-linalg",
@@ -532,6 +551,11 @@ static int loadAndProcessMLIR(mlir::MLIRContext &context,
       pm, LinalgStage::LLVMLowered, tileSizes
     );
     break;
+
+  // Just for testing.
+  case Action::DumpCost:
+    buildToyComputeCostPipeline(pm);
+    break;
   
   case Action::DumpMLIRLLVM:
   case Action::DumpLLVMIR:
@@ -664,6 +688,9 @@ int main(int argc, char **argv) {
   mlir::DialectRegistry registry;
   mlir::func::registerAllExtensions(registry);
   mlir::LLVM::registerInlinerInterface(registry);
+
+  // register our external computecostmodel interface
+  mlir::toy::registerComputeCostExternalModels(registry);
 
   // Insert the dialects used in the lowerings and test files.
   registry.insert<mlir::arith::ArithDialect,

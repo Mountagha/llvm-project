@@ -33,11 +33,14 @@ add_toy_chapter(toyc-ch7
   mlir/LowerToLLVM.cpp
   mlir/ShapeInferencePass.cpp
   mlir/ToyCombine.cpp
+  mlir/ComputeCostAnalysis.cpp
+  mlir/ComputeCostInterfaceImpl.cpp
 
   DEPENDS
   ToyCh7ShapeInferenceInterfaceIncGen
   ToyCh7OpsIncGen
   ToyCh7CombineIncGen
+  ToyComputeCostInterfaceIncGen
   )
 
 include_directories(${CMAKE_CURRENT_BINARY_DIR})

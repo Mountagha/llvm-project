@@ -289,6 +289,21 @@ void AddOp::print(mlir::OpAsmPrinter &p) { printBinaryOp(p, *this); }
 /// interface.
 void AddOp::inferShapes() { getResult().setType(getLhs().getType()); }
 
+int64_t AddOp::estimateFLOPs() {
+  auto type = dyn_cast<RankedTensorType>(
+    getOperation()->getResult(0).getType()
+  );
+
+  if (!type || !type.hasStaticShape())
+    return -1;
+  
+  return type.getNumElements();
+}
+
+//===----------------------------------------------------------------------===//
+// MaxOp
+//===----------------------------------------------------------------------===//
+
 /// Infer the output shape of the MaxOp, this is required by the shape inference
 /// interface.
 void MaxOp::inferShapes()  { 
