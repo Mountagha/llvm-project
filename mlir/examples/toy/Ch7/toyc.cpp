@@ -24,8 +24,12 @@
 #include "mlir/Dialect/Affine/Transforms/Passes.h"
 #include "mlir/Dialect/MemRef/Transforms/Passes.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
+#include "mlir/Dialect/Linalg/Passes.h"
 #include "mlir/Dialect/LLVMIR/Transforms/Passes.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/SCF/Transforms/Passes.h"
+#include "mlir/Dialect/GPU/Transforms/Passes.h"
+#include "mlir/Conversion/SCFToGPU/SCFToGPUPass.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/ExecutionEngine/ExecutionEngine.h"
 #include "mlir/ExecutionEngine/OptUtils.h"
@@ -95,6 +99,17 @@ enum class LinalgStage {
   VectorChainOpt,
   VectorLowered,
   LLVMLowered
+};
+
+
+
+enum class GPUStage {
+  LinalgLowered,
+  Bufferized,
+  parallelLoops,
+  ParallelTiled,
+  Mapped,
+  Launch
 };
 
 enum Action {
@@ -229,6 +244,63 @@ static void buildLLVMLoweringPipeline(
     addCleanupPasses(pm);
 }
 
+static void buildGPULoweringPipeline(
+  mlir::OpPassManager &pm,
+  GPUStage stage
+) {
+
+  pm.addPass(
+    mlir::toy::createLowerToLinalgPass()
+  );
+  addCleanupPasses(pm);
+
+  if (stage == GPUStage::LinalgLowered)
+    return;
+  
+  buildBufferizationPipeline(pm);
+
+  if (stage == GPUStage::Bufferized)
+    return;
+
+  pm.addPass(
+    mlir::createConvertLinalgToParallelLoopsPass()
+  );
+  addCleanupPasses(pm);
+
+  if (stage == GPUStage::parallelLoops)
+    return;
+
+  pm.addPass(
+    mlir::createParallelLoopTilingPass(
+      {8, 32},
+      /*noMinMaxBounds*/true
+    )
+  );
+  // addCleanupPasses(pm);
+  if (stage == GPUStage::ParallelTiled)
+    return;
+  
+  mlir::OpPassManager &funcPM = pm.nest<mlir::func::FuncOp>();
+
+  // mlir::GpuMapParallelLoopsPassOptions opts; might need later, for now use default.
+  funcPM.addPass(
+    mlir::createGpuMapParallelLoopsPass()
+  );
+
+  if (stage == GPUStage::Mapped)
+    return;
+
+  pm.addPass(
+    mlir::createConvertParallelLoopToGpuPass()
+  );
+
+  addCleanupPasses(pm);
+
+  if (stage == GPUStage::Launch)
+    return;
+
+  // ...
+}
 
 static void buildLinalgPipeline(
   mlir::OpPassManager &pm,
@@ -384,6 +456,12 @@ static cl::opt<std::string> inputFilename(cl::Positional,
 
 namespace {
 enum InputType { Toy, MLIR };
+
+enum class Target {
+  CPU,
+  GPU
+};
+
 } // namespace
 static cl::opt<enum InputType> inputType(
     "x", cl::init(Toy), cl::desc("Decided the kind of output desired"),
@@ -391,6 +469,19 @@ static cl::opt<enum InputType> inputType(
     cl::values(clEnumValN(MLIR, "mlir",
                           "load the input file as an MLIR file")));
 
+static cl::opt<enum Target> TargetType(
+    "target", cl::init(Target::CPU), cl::desc("Decided the target device we are generating code for."),
+    cl::values(clEnumValN(Target::CPU, "cpu", "Generate code for cpu device.")),
+    cl::values(clEnumValN(Target::GPU, "gpu", "Generate code for gpu device.")));
+
+ static cl::opt<enum GPUStage> gpuStage(
+    "gpu-stage", cl::desc("Decide the level of gpu lowering."),
+    cl::values(clEnumValN(GPUStage::LinalgLowered, "linalg", "Lower up to linalg dialect.")),
+    cl::values(clEnumValN(GPUStage::Bufferized, "bufferize", "Lower up to bufferization")), 
+    cl::values(clEnumValN(GPUStage::parallelLoops, "parallel-loops", "Lower up to Parallel loops")), 
+    cl::values(clEnumValN(GPUStage::ParallelTiled, "parallel-tiled", "Lower up to Parallel loops tiling")), 
+    cl::values(clEnumValN(GPUStage::Mapped, "mapped", "Lower up to gpu mapping")), 
+    cl::values(clEnumValN(GPUStage::Launch, "launch", "Lower up to gpu launch.")));  // TODO: ugly description
 
 static cl::opt<enum Action> emitAction(
     "emit", cl::desc("Select the kind of output desired"),
@@ -486,97 +577,102 @@ static int loadAndProcessMLIR(mlir::MLIRContext &context,
   if (mlir::failed(mlir::applyPassManagerCLOptions(pm)))
     return 4;
 
-  
-  // Frontend preparation.
-  if (enableOpt || emitAction == Action::DumpMLIRAffine) {
-    buildToyOptimizationPipeline(pm);
+  if (TargetType == Target::GPU) {
+      // later extract this for both gpu and cpu.
+      buildToyOptimizationPipeline(pm);
+
+      buildGPULoweringPipeline(pm, gpuStage);
+  } else { // Cpu branch
+    // Frontend preparation.
+    if (enableOpt || emitAction == Action::DumpMLIRAffine) {
+      buildToyOptimizationPipeline(pm);
+    }
+
+    switch (emitAction)
+    {
+    case Action::DumpMLIRAffine:
+      buildAffinePipeline(pm, enableOpt);
+      break;
+    
+    case Action::DumpMLIRLinalg:
+      buildLinalgPipeline(
+        pm, LinalgStage::Lowered, tileSizes
+      );
+      break;
+
+    case Action::DumpLinalgTiled:
+      buildLinalgPipeline(
+        pm, LinalgStage::Tiled, tileSizes
+      );
+      break;
+    
+    case Action::DumpLinalgPeeled:
+      buildLinalgPipeline(
+        pm, LinalgStage::Peeled, tileSizes
+      );
+      break;
+    
+    case Action::DumpLinalgVectorized:
+      buildLinalgPipeline(
+        pm, LinalgStage::Vectorized, tileSizes
+      );
+      break;
+
+    case Action::DumpVectorOptimized:
+      buildLinalgPipeline(
+        pm, LinalgStage::VectorOptimized, tileSizes
+      );
+      break;
+
+    case Action::DumpVectorChainOpt:
+      buildLinalgPipeline(
+        pm, LinalgStage::VectorChainOpt, tileSizes
+      );
+      break;
+
+    case Action::DumpOneShotBufferized:
+      buildLinalgPipeline(
+        pm, LinalgStage::Bufferized, tileSizes
+      );
+      break;
+
+    case Action::DumpVectorLowered:
+      buildLinalgPipeline(
+        pm, LinalgStage::VectorLowered, tileSizes
+      );
+      break;
+    
+    case Action::DumpLLVMLowered:
+      buildLinalgPipeline(
+        pm, LinalgStage::LLVMLowered, tileSizes
+      );
+      break;
+
+    // Just for testing.
+    case Action::DumpCost:
+      buildToyComputeCostPipeline(pm);
+      break;
+    
+    case Action::DumpMLIRLLVM:
+    case Action::DumpLLVMIR:
+    case Action::RunJIT:
+      // Preserve the existing LLVM route for now.
+      pm.addPass(
+        mlir::toy::createLowerToLLVMPass()
+      );
+
+      pm.addPass(
+        mlir::LLVM::createDIScopeForLLVMFuncOpPass()
+      );
+      break;
+    
+    case Action::None:
+    case Action::DumpAST:
+    case Action::DumpMLIR:
+      break;
+
+    }
   }
-
-  switch (emitAction)
-  {
-  case Action::DumpMLIRAffine:
-    buildAffinePipeline(pm, enableOpt);
-    break;
-  
-  case Action::DumpMLIRLinalg:
-    buildLinalgPipeline(
-      pm, LinalgStage::Lowered, tileSizes
-    );
-    break;
-
-  case Action::DumpLinalgTiled:
-    buildLinalgPipeline(
-      pm, LinalgStage::Tiled, tileSizes
-    );
-    break;
-  
-  case Action::DumpLinalgPeeled:
-    buildLinalgPipeline(
-      pm, LinalgStage::Peeled, tileSizes
-    );
-    break;
-  
-  case Action::DumpLinalgVectorized:
-    buildLinalgPipeline(
-      pm, LinalgStage::Vectorized, tileSizes
-    );
-    break;
-
-  case Action::DumpVectorOptimized:
-    buildLinalgPipeline(
-      pm, LinalgStage::VectorOptimized, tileSizes
-    );
-    break;
-
-  case Action::DumpVectorChainOpt:
-    buildLinalgPipeline(
-      pm, LinalgStage::VectorChainOpt, tileSizes
-    );
-    break;
-
-  case Action::DumpOneShotBufferized:
-    buildLinalgPipeline(
-      pm, LinalgStage::Bufferized, tileSizes
-    );
-    break;
-
-  case Action::DumpVectorLowered:
-    buildLinalgPipeline(
-      pm, LinalgStage::VectorLowered, tileSizes
-    );
-    break;
-  
-  case Action::DumpLLVMLowered:
-    buildLinalgPipeline(
-      pm, LinalgStage::LLVMLowered, tileSizes
-    );
-    break;
-
-  // Just for testing.
-  case Action::DumpCost:
-    buildToyComputeCostPipeline(pm);
-    break;
-  
-  case Action::DumpMLIRLLVM:
-  case Action::DumpLLVMIR:
-  case Action::RunJIT:
-    // Preserve the existing LLVM route for now.
-    pm.addPass(
-      mlir::toy::createLowerToLLVMPass()
-    );
-
-    pm.addPass(
-      mlir::LLVM::createDIScopeForLLVMFuncOpPass()
-    );
-    break;
-  
-  case Action::None:
-  case Action::DumpAST:
-  case Action::DumpMLIR:
-    break;
-
-  }
-
   if (mlir::failed(pm.run(*module)))
     return 4;
   return 0;
