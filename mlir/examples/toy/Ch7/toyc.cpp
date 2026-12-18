@@ -109,7 +109,10 @@ enum class GPUStage {
   parallelLoops,
   ParallelTiled,
   Mapped,
-  Launch
+  Launch,
+  OutLined,
+  NVMLowered,
+  Binary
 };
 
 enum Action {
@@ -282,9 +285,10 @@ static void buildGPULoweringPipeline(
   
   mlir::OpPassManager &funcPM = pm.nest<mlir::func::FuncOp>();
 
-  // mlir::GpuMapParallelLoopsPassOptions opts; might need later, for now use default.
+  mlir::GpuMapParallelLoopsPassOptions opts;
+  opts.mappingPolicyStr = "innermost-first";
   funcPM.addPass(
-    mlir::createGpuMapParallelLoopsPass()
+    mlir::createGpuMapParallelLoopsPass(opts)
   );
 
   if (stage == GPUStage::Mapped)
@@ -297,6 +301,15 @@ static void buildGPULoweringPipeline(
   addCleanupPasses(pm);
 
   if (stage == GPUStage::Launch)
+    return;
+
+  pm.addPass(
+    mlir::createGpuKernelOutliningPass()
+  );
+
+  addCleanupPasses(pm);
+
+  if (stage == GPUStage::OutLined)
     return;
 
   // ...
@@ -481,7 +494,9 @@ static cl::opt<enum Target> TargetType(
     cl::values(clEnumValN(GPUStage::parallelLoops, "parallel-loops", "Lower up to Parallel loops")), 
     cl::values(clEnumValN(GPUStage::ParallelTiled, "parallel-tiled", "Lower up to Parallel loops tiling")), 
     cl::values(clEnumValN(GPUStage::Mapped, "mapped", "Lower up to gpu mapping")), 
-    cl::values(clEnumValN(GPUStage::Launch, "launch", "Lower up to gpu launch.")));  // TODO: ugly description
+    cl::values(clEnumValN(GPUStage::Launch, "launch", "Lower up to gpu launch.")),  // TODO: ugly description
+    cl::values(clEnumValN(GPUStage::OutLined, "outlined", "Separate the host code and the devide code.")));
+    
 
 static cl::opt<enum Action> emitAction(
     "emit", cl::desc("Select the kind of output desired"),
