@@ -55,6 +55,7 @@ target_link_libraries(toyc-ch7
     MLIRBuiltinToLLVMIRTranslation
     MLIRCallInterfaces
     MLIRCastInterfaces
+    MLIRComplexToLLVM
     MLIRControlFlowToLLVM
     MLIRExecutionEngine
     MLIRFunctionInterfaces
@@ -63,6 +64,7 @@ target_link_libraries(toyc-ch7
     MLIRLinalgDialect
     MLIRLLVMCommonConversion
     MLIRLLVMToLLVMIRTranslation
+    MLIRMathToLLVM
     MLIRMemRefDialect
     MLIRMemRefToLLVM
     MLIRMemRefTransforms
@@ -78,6 +80,7 @@ target_link_libraries(toyc-ch7
     MLIRTargetLLVMIRExport
     MLIRTensorDialect
     MLIRTransforms
+    MLIRUBToLLVM
     MLIRVectorDialect
     MLIRVectorToLLVM
   )

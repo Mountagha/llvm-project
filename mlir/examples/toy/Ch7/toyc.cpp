@@ -29,8 +29,19 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/SCF/Transforms/Passes.h"
 #include "mlir/Dialect/GPU/Transforms/Passes.h"
+#include "mlir/Conversion/GPUToNVVM/GPUToNVVMPass.h"
 #include "mlir/Conversion/SCFToGPU/SCFToGPUPass.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
+
+#include "mlir/Conversion/UBToLLVM/UBToLLVM.h"
+#include "mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"
+#include "mlir/Conversion/MathToLLVM/MathToLLVM.h"
+#include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
+#include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVM.h"
+#include "mlir/Conversion/ComplexToLLVM/ComplexToLLVM.h"
+#include "mlir/Conversion/NVVMToLLVM/NVVMToLLVM.h"
+#include "mlir/Conversion/VectorToLLVM/ConvertVectorToLLVM.h"
+
 #include "mlir/ExecutionEngine/ExecutionEngine.h"
 #include "mlir/ExecutionEngine/OptUtils.h"
 #include "mlir/IR/AsmState.h"
@@ -111,7 +122,7 @@ enum class GPUStage {
   Mapped,
   Launch,
   OutLined,
-  NVMLowered,
+  NVVMLowered,
   Binary
 };
 
@@ -136,6 +147,31 @@ enum Action {
 };
 
 } // namespace
+
+static void registerToLLVMConversionInterfaces(
+  mlir::DialectRegistry &registry
+) {
+
+  mlir::arith::registerConvertArithToLLVMInterface(registry);
+
+  mlir::ub::registerConvertUBToLLVMInterface(registry);
+
+  mlir::cf::registerConvertControlFlowToLLVMInterface(registry);
+
+  // bothering they not put under the same namespace. 
+  mlir::registerConvertMemRefToLLVMInterface(registry);
+
+  mlir::registerConvertMathToLLVMInterface(registry);
+
+  mlir::registerConvertFuncToLLVMInterface(registry);
+
+  mlir::registerConvertComplexToLLVMInterface(registry);
+
+  mlir::registerConvertNVVMToLLVMInterface(registry);
+
+  mlir::vector::registerConvertVectorToLLVMInterface(registry);
+    
+}
 
 static void registerBufferizationInterfaces(
   // Dialect like (arith, tensor, linalg, vector) implements BufferizableOpInterface
@@ -310,6 +346,21 @@ static void buildGPULoweringPipeline(
   addCleanupPasses(pm);
 
   if (stage == GPUStage::OutLined)
+    return;
+
+  auto &gpuPM = pm.nest<mlir::gpu::GPUModuleOp>();
+
+  gpuPM.addPass(
+    mlir::createLowerAffinePass()
+  );
+
+  gpuPM.addPass(
+    mlir::createConvertGpuOpsToNVVMOps()
+  );
+
+  addCleanupPasses(gpuPM);
+
+  if (stage == GPUStage::NVVMLowered) 
     return;
 
   // ...
@@ -495,7 +546,8 @@ static cl::opt<enum Target> TargetType(
     cl::values(clEnumValN(GPUStage::ParallelTiled, "parallel-tiled", "Lower up to Parallel loops tiling")), 
     cl::values(clEnumValN(GPUStage::Mapped, "mapped", "Lower up to gpu mapping")), 
     cl::values(clEnumValN(GPUStage::Launch, "launch", "Lower up to gpu launch.")),  // TODO: ugly description
-    cl::values(clEnumValN(GPUStage::OutLined, "outlined", "Separate the host code and the devide code.")));
+    cl::values(clEnumValN(GPUStage::OutLined, "outlined", "Separate the host code and the devide code.")),
+    cl::values(clEnumValN(GPUStage::NVVMLowered, "nvvm", "lower up to nvvm.")));
     
 
 static cl::opt<enum Action> emitAction(
@@ -813,6 +865,9 @@ int main(int argc, char **argv) {
   
   // Register bufferization capabilities.
   registerBufferizationInterfaces(registry);
+
+  // Register Convert to GPU related externals interfaces
+  registerToLLVMConversionInterfaces(registry);
   
   mlir::MLIRContext context(registry);
   // Load our Dialect in this MLIR Context.
